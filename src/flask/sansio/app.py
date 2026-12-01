@@ -374,6 +374,15 @@ class App(Scaffold):
         #: .. versionadded:: 0.7
         self.blueprints: dict[str, Blueprint] = {}
 
+        #: Maps the registered dotted blueprint name to the
+        #: ``max_content_length`` resolved for that registration, either
+        #: from the ``max_content_length`` registration option or the
+        #: blueprint's own attribute. ``None`` means the app config
+        #: ``MAX_CONTENT_LENGTH`` is used. The effective limit for a
+        #: request is the smallest explicit value along its blueprint
+        #: chain.
+        self.blueprint_max_content_length: dict[str, int | None] = {}
+
         #: a place where extensions can store application specific state.  For
         #: example this is where an extension could store database engines and
         #: similar things.

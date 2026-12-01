@@ -331,7 +331,22 @@ The following configuration values are used internally by Flask:
     view. This should be set appropriately based on an application's or view's
     specific needs.
 
+    The declared ``Content-Length`` is checked against the limit before the
+    view is dispatched, so a request larger than the limit is rejected with a
+    413 even if the view never reads the body. Requests without a
+    ``Content-Length``, such as chunked requests, are enforced against the
+    actual bytes as the body stream is read.
+
+    A :class:`~flask.Blueprint` can set its own ``max_content_length`` to
+    override this global value for its routes. For nested blueprints the
+    smallest explicit limit along the blueprint chain is used, so child
+    blueprints can only tighten the limit. See :doc:`/blueprints` for details.
+
     Default: ``None``
+
+    .. versionchanged:: 3.2
+        The declared length is checked before dispatching the view, and
+        blueprints can set a per-blueprint ``max_content_length``.
 
     .. versionadded:: 0.6
 

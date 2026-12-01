@@ -158,6 +158,40 @@ parent will trigger for the child. If a child does not have an error
 handler that can handle a given exception, the parent's will be tried.
 
 
+Request Size Limits
+-------------------
+
+The global :data:`MAX_CONTENT_LENGTH` config applies to every route unless a
+blueprint sets its own ``max_content_length``. This lets an upload blueprint
+accept a larger body while the rest of the application keeps a small limit::
+
+    uploads = Blueprint("uploads", __name__, max_content_length=20 * 1024 * 1024)
+
+    @uploads.post("/image")
+    def upload_image():
+        ...
+
+The value can also be passed when registering the blueprint,
+``app.register_blueprint(uploads, max_content_length=20 * 1024 * 1024)``,
+which overrides the blueprint's own attribute.
+
+The declared ``Content-Length`` is checked against the effective limit before
+the view is called, so an oversized request gets a ``413`` response even if
+the view never reads the body. Requests sent with chunked transfer encoding
+and no ``Content-Length`` are still limited by the actual bytes read from the
+input stream.
+
+For nested blueprints, the effective limit is the smallest explicit limit
+along the chain from the outermost blueprint to the matched child. A child
+blueprint can therefore tighten the limit set by its parents, but it cannot
+raise it above what its parents allow. A blueprint that does not set
+``max_content_length`` inherits the limit of its parent chain, and routes not
+attached to any blueprint use the global config.
+
+.. versionadded:: 3.2
+    The ``max_content_length`` blueprint parameter.
+
+
 Blueprint Resources
 -------------------
 

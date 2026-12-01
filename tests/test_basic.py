@@ -1,5 +1,6 @@
 import gc
 import importlib.metadata
+import io
 import re
 import typing as t
 import uuid
@@ -1972,3 +1973,182 @@ def test_app_freed_on_zero_refcount():
         assert weak() is None
     finally:
         gc.enable()
+
+
+def test_max_content_length_checked_before_view(
+    app: flask.Flask, client: FlaskClient
+) -> None:
+    """A declared body over the limit is rejected with 413 before the view
+    runs, even when the view only uses a path argument and never reads the
+    body."""
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+    seen: list[int] = []
+
+    @app.post("/items/<int:item_id>")
+    def update_item(item_id: int) -> dict[str, int]:
+        seen.append(item_id)
+        return {"id": item_id}
+
+    response = client.post(
+        "/items/42", data=b"x" * 512, content_type="application/octet-stream"
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"id": 42}
+    assert seen == [42]
+
+    response = client.post(
+        "/items/43", data=b"x" * 4096, content_type="application/octet-stream"
+    )
+    assert response.status_code == 413
+    assert seen == [42]
+
+
+def test_blueprint_max_content_length_relaxation(
+    app: flask.Flask, client: FlaskClient
+) -> None:
+    """A blueprint can set a larger limit than the global config. Routes
+    without a blueprint keep using the global limit, and the blueprint's own
+    limit is still enforced."""
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+
+    @app.post("/notes")
+    def create_note() -> str:
+        return "created"
+
+    uploads = flask.Blueprint("uploads", __name__, max_content_length=8192)
+
+    @uploads.post("/image")
+    def upload_image() -> dict[str, int]:
+        return {"bytes": len(flask.request.get_data())}
+
+    app.register_blueprint(uploads, url_prefix="/uploads")
+
+    # 4 KiB is over the global 1 KiB but within the blueprint's 8 KiB.
+    response = client.post(
+        "/uploads/image",
+        data=b"a" * 4096,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"bytes": 4096}
+
+    # The same body on an app-level route is still bounded by the global limit.
+    response = client.post(
+        "/notes", data=b"a" * 4096, content_type="application/octet-stream"
+    )
+    assert response.status_code == 413
+
+    # The blueprint's larger limit is still a limit.
+    response = client.post(
+        "/uploads/image",
+        data=b"a" * 9000,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 413
+
+
+def test_nested_blueprint_max_content_length_only_tightens(
+    app: flask.Flask, client: FlaskClient
+) -> None:
+    """The effective limit along a nested blueprint chain is the smallest
+    explicit limit, so a child can tighten but never exceed its parents."""
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+
+    media = flask.Blueprint("media", __name__, max_content_length=8192)
+    avatars = flask.Blueprint("avatars", __name__, max_content_length=2048)
+    large = flask.Blueprint("large", __name__, max_content_length=16384)
+
+    @media.post("/file")
+    def media_file() -> str:
+        return "media"
+
+    @avatars.post("/upload")
+    def avatar_upload() -> str:
+        return "avatar"
+
+    @large.post("/upload")
+    def large_upload() -> str:
+        return "large"
+
+    media.register_blueprint(avatars, url_prefix="/avatars")
+    media.register_blueprint(large, url_prefix="/large")
+    app.register_blueprint(media, url_prefix="/media")
+
+    # The avatars child tightens the parent's 8 KiB to 2 KiB.
+    response = client.post(
+        "/media/avatars/upload",
+        data=b"b" * 1500,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        "/media/avatars/upload",
+        data=b"b" * 3000,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 413
+
+    # The large child asks for 16 KiB but the parent's 8 KiB caps it.
+    response = client.post(
+        "/media/large/upload",
+        data=b"c" * 6000,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        "/media/large/upload",
+        data=b"c" * 9000,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 413
+
+    # The parent blueprint's own route uses the parent's limit.
+    response = client.post(
+        "/media/file",
+        data=b"d" * 9000,
+        content_type="application/octet-stream",
+    )
+    assert response.status_code == 413
+
+
+def test_chunked_max_content_length_enforced_while_reading(
+    app: flask.Flask, client: FlaskClient
+) -> None:
+    """A request without Content-Length skips the declared-length check, but
+    reading past the effective limit raises 413 from the input stream."""
+    app.config["MAX_CONTENT_LENGTH"] = 1024
+
+    @app.post("/stream")
+    def stream() -> dict[str, int]:
+        total = 0
+        while True:
+            chunk = flask.request.stream.read(256)
+            if not chunk:
+                break
+            total += len(chunk)
+        return {"bytes": total}
+
+    headers = {
+        "Transfer-Encoding": "chunked",
+        "Content-Type": "application/octet-stream",
+    }
+    environ_overrides = {"wsgi.input_terminated": True}
+
+    response = client.post(
+        "/stream",
+        input_stream=io.BytesIO(b"e" * 512),
+        headers=headers,
+        environ_overrides=environ_overrides,
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"bytes": 512}
+
+    response = client.post(
+        "/stream",
+        input_stream=io.BytesIO(b"e" * 4096),
+        headers=headers,
+        environ_overrides=environ_overrides,
+    )
+    assert response.status_code == 413

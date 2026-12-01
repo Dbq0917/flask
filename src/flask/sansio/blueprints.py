@@ -160,6 +160,18 @@ class Blueprint(Scaffold):
         this based on ``import_name``. In certain situations this
         automatic detection can fail, so the path can be specified
         manually instead.
+    :param max_content_length: The maximum number of bytes that a request
+        to this blueprint's routes may have in its body. This overrides
+        the app's :data:`MAX_CONTENT_LENGTH` config for
+        routes on this blueprint, which allows a blueprint such as an
+        upload module to use a larger limit than the rest of the app.
+        ``None`` (the default) uses the app config. For nested
+        blueprints, the effective limit is the smallest explicit limit
+        along the blueprint chain, so a child blueprint can only tighten
+        the limit set by its parents.
+
+    .. versionadded:: 3.2
+        Added the ``max_content_length`` parameter.
 
     .. versionchanged:: 1.1.0
         Blueprints have a ``cli`` group to register nested CLI commands.
@@ -183,6 +195,7 @@ class Blueprint(Scaffold):
         url_defaults: dict[str, t.Any] | None = None,
         root_path: str | None = None,
         cli_group: str | None = _sentinel,  # type: ignore[assignment]
+        max_content_length: int | None = None,
     ):
         super().__init__(
             import_name=import_name,
@@ -201,6 +214,7 @@ class Blueprint(Scaffold):
         self.name = name
         self.url_prefix = url_prefix
         self.subdomain = subdomain
+        self.max_content_length = max_content_length
         self.deferred_functions: list[DeferredSetupFunction] = []
 
         if url_defaults is None:
@@ -318,6 +332,9 @@ class Blueprint(Scaffold):
 
         app.blueprints[name] = self
         self._got_registered_once = True
+        app.blueprint_max_content_length[name] = options.get(
+            "max_content_length", self.max_content_length
+        )
         state = self.make_setup_state(app, options, first_bp_registration)
 
         if self.has_static_folder:

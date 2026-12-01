@@ -1008,6 +1008,13 @@ class Flask(App):
 
         if req.routing_exception is not None:
             self.raise_routing_exception(req)
+
+        # Check the declared body length before entering the view so that
+        # oversized requests are rejected with 413 even if the view never
+        # reads the body. Chunked requests without Content-Length are still
+        # limited while the stream is read by Werkzeug.
+        req.check_max_content_length()
+
         rule: Rule = req.url_rule  # type: ignore[assignment]
         # if we provide automatic options for this URL and the
         # request came with the OPTIONS method, reply automatically

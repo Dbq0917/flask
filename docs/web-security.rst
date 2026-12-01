@@ -23,8 +23,11 @@ also be set on individual requests to customize only that request. The
 documentation for each goes into more detail.
 
 -   :data:`MAX_CONTENT_LENGTH` or :attr:`.Request.max_content_length` controls
-    how much data will be read from a request. It is not set by default,
-    although it will still block truly unlimited streams unless the WSGI server
+    the maximum request body size. The declared ``Content-Length`` is checked
+    before the view is dispatched, so an oversized request is rejected with a
+    413 even if the view does not read the body; a blueprint can set its own
+    ``max_content_length`` for its routes. It is not set by default, although
+    it will still block truly unlimited streams unless the WSGI server
     indicates support.
 -   :data:`MAX_FORM_MEMORY_SIZE` or :attr:`.Request.max_form_memory_size`
     controls how large any non-file ``multipart/form-data`` field can be. It is

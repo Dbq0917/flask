@@ -4,6 +4,7 @@ import typing as t
 
 from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wrappers import Request as RequestBase
 from werkzeug.wrappers import Response as ResponseBase
 
@@ -13,6 +14,43 @@ from .helpers import _split_blueprint_path
 
 if t.TYPE_CHECKING:  # pragma: no cover
     from werkzeug.routing import Rule
+
+    from .sansio.app import App
+
+
+def _resolve_max_content_length(
+    app: App, blueprint_names: t.Sequence[str]
+) -> int | None:
+    """Resolve the body size limit for a matched request.
+
+    The app config ``MAX_CONTENT_LENGTH`` is the global default for routes
+    that are not attached to a blueprint, or whose blueprint chain does not
+    set a limit. A blueprint with an explicit ``max_content_length`` uses that
+    value instead, which allows it to relax the global limit. Along a nested
+    blueprint chain every explicit limit is an upper bound, so the smallest
+    explicit value wins; a child blueprint can only tighten the limit of its
+    parents and never exceed it.
+    """
+    blueprint_limits: list[int] = []
+
+    # ``request.blueprints`` is ordered from the matched leaf blueprint up to
+    # the outermost blueprint, so reverse it to walk the chain outer to inner.
+    for name in reversed(blueprint_names):
+        limit = app.blueprint_max_content_length.get(name)
+
+        if limit is None:
+            blueprint = app.blueprints.get(name)
+
+            if blueprint is not None:
+                limit = blueprint.max_content_length
+
+        if limit is not None:
+            blueprint_limits.append(limit)
+
+    if blueprint_limits:
+        return min(blueprint_limits)
+
+    return app.config["MAX_CONTENT_LENGTH"]  # type: ignore[no-any-return]
 
 
 class Request(RequestBase):
@@ -71,6 +109,21 @@ class Request(RequestBase):
         the limit to that specific view. This should be set appropriately based
         on an application's or view's specific needs.
 
+        When the request matches a route on a blueprint, the blueprint's
+        ``max_content_length`` is used instead of the app config. For nested
+        blueprints the smallest explicit limit in the chain is used, so child
+        blueprints can only tighten the limit.
+
+        Flask checks the declared ``Content-Length`` against this limit before
+        dispatching to the view, so an oversized request is rejected with a
+        413 even if the view never reads the body. Requests without a
+        ``Content-Length``, such as chunked requests, are still enforced while
+        the body stream is read.
+
+        .. versionchanged:: 3.2
+            The limit is resolved from the matched blueprint chain and the
+            declared ``Content-Length`` is checked before dispatching the view.
+
         .. versionchanged:: 3.1
             This can be set per-request.
 
@@ -83,11 +136,32 @@ class Request(RequestBase):
         if not current_app:
             return super().max_content_length
 
-        return current_app.config["MAX_CONTENT_LENGTH"]  # type: ignore[no-any-return]
+        return _resolve_max_content_length(current_app, self.blueprints)
 
     @max_content_length.setter
     def max_content_length(self, value: int | None) -> None:
         self._max_content_length = value
+
+    def check_max_content_length(self) -> None:
+        """Reject the request before the view when its declared body length
+        exceeds :attr:`max_content_length`.
+
+        This only checks the ``Content-Length`` header, which is known before
+        the body is read. A request without a ``Content-Length`` is not checked
+        here; the stream returned by :attr:`stream` enforces the same limit by
+        actual bytes as the body is read.
+
+        Raises :exc:`~werkzeug.exceptions.RequestEntityTooLarge` (413) when the
+        declared length is greater than the effective limit.
+
+        .. versionadded:: 3.2
+        """
+        limit = self.max_content_length
+        content_length = self.content_length
+
+        if limit is not None and content_length is not None:
+            if content_length > limit:
+                raise RequestEntityTooLarge()
 
     @property
     def max_form_memory_size(self) -> int | None:

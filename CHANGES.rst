@@ -31,6 +31,15 @@ Unreleased
 -   Fix parsing IPv6 with port in ``run`` and the test client. :pr:`6096`
 -   Add ``app.query`` route decorator for the HTTP QUERY method.
 
+-   ``MAX_CONTENT_LENGTH`` is checked against the declared ``Content-Length``
+    before dispatching the view, so oversized requests return a 413 even when
+    the view does not read the body. Chunked requests without a
+    ``Content-Length`` are still limited by the actual bytes read.
+    :class:`~flask.Blueprint` accepts a ``max_content_length`` parameter to
+    set a separate limit for its routes; nested blueprints combine limits by
+    taking the smallest explicit value along the chain, so child blueprints
+    can only tighten the limit.
+
 
 Version 3.1.3
 -------------
