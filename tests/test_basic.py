@@ -12,6 +12,8 @@ from platform import python_implementation
 
 import pytest
 import werkzeug.serving
+from itsdangerous import BadSignature
+from itsdangerous import URLSafeTimedSerializer
 from markupsafe import Markup
 from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import BadRequestKeyError
@@ -420,6 +422,72 @@ def test_session_secret_key_fallbacks(app, client) -> None:
         ["0 key", "-1 key"],
     )
     assert client.get().json == {"a": 1}
+
+
+def test_session_secret_key_fallback_resigns_cookie(
+    app: flask.Flask, client: FlaskClient
+) -> None:
+    @app.post("/")
+    def set_session() -> str:
+        flask.session["a"] = 1
+        return ""
+
+    @app.get("/")
+    def get_session() -> dict[str, t.Any]:
+        return dict(flask.session)
+
+    # The cookie was signed by the key that was current before rotation.
+    app.secret_key = "old key"
+    app.config["SECRET_KEY_FALLBACKS"] = []
+    client.post()
+
+    # Rotate the current key and keep the old key as a fallback.
+    app.secret_key = "new key"
+    app.config["SECRET_KEY_FALLBACKS"] = ["old key"]
+
+    rv = client.get()
+    assert rv.json == {"a": 1}
+
+    # The old cookie verifies, and the response re-signs the session with
+    # the current key by setting a new session cookie.
+    set_cookies = rv.headers.getlist("Set-Cookie")
+    session_cookie = next(
+        header for header in set_cookies if header.startswith("session=")
+    )
+    new_cookie = session_cookie.split("=", 1)[1].split(";", 1)[0]
+
+    interface = app.session_interface
+    signer_kwargs = {
+        "key_derivation": interface.key_derivation,
+        "digest_method": interface.digest_method,
+    }
+    new_serializer = URLSafeTimedSerializer(
+        "new key",
+        salt=interface.salt,
+        serializer=interface.serializer,
+        signer_kwargs=signer_kwargs,
+    )
+    old_serializer = URLSafeTimedSerializer(
+        "old key",
+        salt=interface.salt,
+        serializer=interface.serializer,
+        signer_kwargs=signer_kwargs,
+    )
+    assert new_serializer.loads(new_cookie) == {"a": 1}
+    with pytest.raises(BadSignature):
+        old_serializer.loads(new_cookie)
+
+    # The test client stored the re-signed cookie. A normal request with a
+    # current-key cookie and an unchanged session does not set another cookie.
+    rv = client.get()
+    assert rv.json == {"a": 1}
+    assert rv.headers.getlist("Set-Cookie") == []
+
+    # The migrated cookie is now signed by the current key, so removing the
+    # fallback does not log the user out.
+    app.config["SECRET_KEY_FALLBACKS"] = []
+    rv = client.get()
+    assert rv.json == {"a": 1}
 
 
 def test_session_expiration(app, client):

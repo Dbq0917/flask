@@ -207,7 +207,7 @@ class Flask(App):
         "TESTING": False,
         "PROPAGATE_EXCEPTIONS": None,
         "SECRET_KEY": None,
-        "SECRET_KEY_FALLBACKS": None,
+        "SECRET_KEY_FALLBACKS": [],
         "PERMANENT_SESSION_LIFETIME": timedelta(days=31),
         "USE_X_SENDFILE": False,
         "TRUSTED_HOSTS": None,

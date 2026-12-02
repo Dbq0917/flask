@@ -30,6 +30,10 @@ Unreleased
     of only lower case file extensions. :pr:`6012`
 -   Fix parsing IPv6 with port in ``run`` and the test client. :pr:`6096`
 -   Add ``app.query`` route decorator for the HTTP QUERY method.
+-   Session cookies verified with a key from ``SECRET_KEY_FALLBACKS`` are
+    re-signed with the current ``SECRET_KEY`` and the response sets the new
+    cookie, migrating clients during key rotation so fallback keys can be
+    removed. ``SECRET_KEY_FALLBACKS`` defaults to an empty ordered list.
 
 
 Version 3.1.3

@@ -70,6 +70,13 @@ class SecureCookieSession(CallbackDict[str, t.Any], SessionMixin):
     #: will only be written to the response if this is ``True``.
     modified = False
 
+    #: Set to ``True`` when the cookie was verified with a key from
+    #: ``SECRET_KEY_FALLBACKS`` rather than the current secret key. The
+    #: default session interface re-signs such a session with the current
+    #: key when it is saved, so the response carries a new cookie and the
+    #: old fallback key can be removed.
+    rekeyed = False
+
     def __init__(
         self,
         initial: c.Mapping[str, t.Any] | None = None,
@@ -300,16 +307,14 @@ class SecureCookieSessionInterface(SessionInterface):
     serializer = session_json_serializer
     session_class = SecureCookieSession
 
-    def get_signing_serializer(self, app: Flask) -> URLSafeTimedSerializer | None:
-        if not app.secret_key:
-            return None
+    def _make_signing_serializer(
+        self, keys: str | bytes | list[str | bytes]
+    ) -> URLSafeTimedSerializer:
+        """Build a serializer that signs and verifies with ``keys``.
 
-        keys: list[str | bytes] = []
-
-        if fallbacks := app.config["SECRET_KEY_FALLBACKS"]:
-            keys.extend(fallbacks)
-
-        keys.append(app.secret_key)  # itsdangerous expects current key at top
+        ItsDangerous signs with the last key in a list and verifies with
+        keys in reverse order, so the current key must be passed last.
+        """
         return URLSafeTimedSerializer(
             keys,  # type: ignore[arg-type]
             salt=self.salt,
@@ -320,6 +325,20 @@ class SecureCookieSessionInterface(SessionInterface):
             },
         )
 
+    def get_signing_serializer(self, app: Flask) -> URLSafeTimedSerializer | None:
+        if not app.secret_key:
+            return None
+
+        keys: list[str | bytes] = []
+
+        if fallbacks := app.config["SECRET_KEY_FALLBACKS"]:
+            keys.extend(fallbacks)
+
+        # The current key is last so new cookies are signed with it and it
+        # is tried first when verifying. Fallback keys stay in order.
+        keys.append(app.secret_key)
+        return self._make_signing_serializer(keys)
+
     def open_session(self, app: Flask, request: Request) -> SecureCookieSession | None:
         s = self.get_signing_serializer(app)
         if s is None:
@@ -329,10 +348,26 @@ class SecureCookieSessionInterface(SessionInterface):
             return self.session_class()
         max_age = int(app.permanent_session_lifetime.total_seconds())
         try:
-            data = s.loads(val, max_age=max_age)
-            return self.session_class(data)
+            # Try the current key first. A cookie it validates is already
+            # signed with the key used for new cookies and needs no renewal.
+            data = self._make_signing_serializer(
+                app.secret_key  # type: ignore[arg-type]
+            ).loads(val, max_age=max_age)
         except BadSignature:
-            return self.session_class()
+            # The current key did not verify the cookie. Try the ordered
+            # fallback keys through the serializer that holds all keys.
+            try:
+                data = s.loads(val, max_age=max_age)
+            except BadSignature:
+                return self.session_class()
+
+            session = self.session_class(data)
+            # Verified with an old key. Mark the session so save_session
+            # re-signs it with the current key and sets the new cookie.
+            session.rekeyed = True
+            return session
+
+        return self.session_class(data)
 
     def save_session(
         self, app: Flask, session: SessionMixin, response: Response
@@ -366,7 +401,9 @@ class SecureCookieSessionInterface(SessionInterface):
 
             return
 
-        if not self.should_set_cookie(app, session):
+        if not self.should_set_cookie(app, session) and not getattr(
+            session, "rekeyed", False
+        ):
             return
 
         expires = self.get_expiration_time(app, session)

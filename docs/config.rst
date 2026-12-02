@@ -127,22 +127,36 @@ The following configuration values are used internally by Flask:
 
 .. py:data:: SECRET_KEY_FALLBACKS
 
-    A list of old secret keys that can still be used for unsigning. This allows
-    a project to implement key rotation without invalidating active sessions or
-    other recently-signed secrets.
+    An ordered list of old secret keys that can still be used for unsigning.
+    This allows a project to implement key rotation without invalidating active
+    sessions or other recently-signed secrets. The current :data:`SECRET_KEY`
+    is always used to sign new cookies and is checked first when verifying;
+    the fallback keys are checked in the order they appear here after the
+    current key. Order the list from oldest to newest so the most recent old
+    key is tried first.
 
     Keys should be removed after an appropriate period of time, as checking each
     additional key adds some overhead.
 
-    Order should not matter, but the default implementation will test the last
-    key in the list first, so it might make sense to order oldest to newest.
+    When a session cookie is verified with one of the fallback keys, the
+    built-in session interface re-signs the session with the current
+    :data:`SECRET_KEY` and sets the new cookie on that response. Each client
+    that sends an old cookie is migrated to the new key on its next request,
+    so the fallback keys can be removed once all active sessions have been
+    re-signed. A request with a cookie already signed by the current key does
+    not set a new cookie unless the session was modified.
 
     Flask's built-in secure cookie session supports this. Extensions that use
     :data:`SECRET_KEY` may not support this yet.
 
-    Default: ``None``
+    Default: ``[]``
 
     .. versionadded:: 3.1
+
+    .. versionchanged:: 3.2
+        Defaults to an empty list instead of ``None``. Cookies verified with
+        a fallback key are re-signed with the current key and returned as a
+        new cookie.
 
 .. py:data:: SESSION_COOKIE_NAME
 

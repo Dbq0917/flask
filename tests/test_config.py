@@ -248,3 +248,45 @@ def test_from_pyfile_weird_encoding(tmp_path, encoding):
     app.config.from_pyfile(os.fspath(f))
     value = app.config["TEST_VALUE"]
     assert value == "föö"
+
+
+def test_secret_key_fallbacks_defaults_to_ordered_list():
+    app = flask.Flask(__name__)
+
+    assert app.config["SECRET_KEY_FALLBACKS"] == []
+    assert isinstance(app.config["SECRET_KEY_FALLBACKS"], list)
+
+
+def test_secret_key_fallbacks_removed_rejects_old_cookie():
+    app = flask.Flask(__name__)
+    app.config["SECRET_KEY"] = "current key"
+    app.config["SECRET_KEY_FALLBACKS"] = ["old key"]
+
+    @app.get("/session")
+    def get_session():
+        return dict(flask.session)
+
+    # Create a cookie signed by the key that was current before rotation.
+    old_app = flask.Flask(__name__)
+    old_app.config["SECRET_KEY"] = "old key"
+
+    @old_app.post("/set")
+    def set_old_session():
+        flask.session["user"] = "alice"
+        return ""
+
+    old_response = old_app.test_client().post("/set")
+    old_cookie = old_response.headers["Set-Cookie"].split("=", 1)[1].split(";", 1)[0]
+
+    # The old cookie is accepted while its key remains in the ordered fallback
+    # list. use_cookies=False keeps the explicitly sent old cookie in place.
+    client = app.test_client(use_cookies=False)
+    response = client.get("/session", headers={"Cookie": f"session={old_cookie}"})
+    assert response.status_code == 200
+    assert response.json == {"user": "alice"}
+
+    # Once the fallback key is removed, the old signature is invalid and the
+    # session is treated as empty.
+    app.config["SECRET_KEY_FALLBACKS"] = []
+    response = client.get("/session", headers={"Cookie": f"session={old_cookie}"})
+    assert response.json == {}
