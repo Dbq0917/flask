@@ -53,6 +53,32 @@ Run
 Open http://127.0.0.1:5000 in a browser.
 
 
+Comment moderation
+------------------
+
+Readers can reply on an article page. New comments are stored as
+``pending`` and are not shown until the article author approves them. A
+reply is visible only when its own status is approved and every ancestor
+comment in the reply tree is approved. The article's ``comment_count``
+column stores the number of comments in that visible tree.
+
+The article author can open ``/<post-id>/moderation`` from the article
+list or detail page to approve, reject, or delete comments. Comment
+authors can delete their own comments; article authors can delete any
+comment on their articles. Every moderation and deletion action is
+recorded in ``comment_audit``.
+
+An existing database without the comment tables or count column can be
+upgraded with::
+
+    $ flask --app flaskr migrate-db
+
+If ``comment_count`` is ever changed manually or becomes inconsistent,
+rebuild it from the visible comment tree with::
+
+    $ flask --app flaskr repair-comment-counts
+
+
 Test
 ----
 

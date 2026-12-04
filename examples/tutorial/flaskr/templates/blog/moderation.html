@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}Moderate "{{ post['title'] }}"{% endblock %}</h1>
+  <a class="action" href="{{ url_for('blog.detail', id=post['id']) }}#comments">View article</a>
+{% endblock %}
+
+{% block content %}
+  <p class="moderation-summary">
+    The public article and comment count use the visible tree: a comment is visible only when it and every ancestor reply are approved.
+  </p>
+
+  {% if comments %}
+    <form id="batch-moderation-form" method="post" action="{{ url_for('comments.moderate_selected', post_id=post['id']) }}">
+      <div class="batch-actions">
+        <button type="submit" name="action" value="approve">Approve selected</button>
+        <button type="submit" name="action" value="reject" class="danger">Reject selected</button>
+      </div>
+    </form>
+
+    <table class="moderation-table">
+      <thead>
+        <tr>
+          <th scope="col"><input type="checkbox" onclick="document.querySelectorAll('.pending-select').forEach(function (box) { box.checked = this.checked; });" aria-label="Select all pending comments"></th>
+          <th scope="col">Comment</th>
+          <th scope="col">Author</th>
+          <th scope="col">Status</th>
+          <th scope="col">Tree visibility</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for comment in comments %}
+          <tr class="moderation-row status-{{ comment['status'] }}">
+            <td>
+              {% if comment['status'] == 'pending' %}
+                <input class="pending-select" type="checkbox" name="comment_ids" value="{{ comment['id'] }}" form="batch-moderation-form">
+              {% endif %}
+            </td>
+            <td>
+              <p class="moderation-body">{{ comment['body'] }}</p>
+              <small>
+                #{{ comment['id'] }}{% if comment['parent_id'] %} · reply to #{{ comment['parent_id'] }}{% endif %}
+              </small>
+            </td>
+            <td>
+              {{ comment['author_username'] }}
+              <br>
+              <time>{{ comment['created'].strftime('%Y-%m-%d %H:%M') }}</time>
+            </td>
+            <td><span class="status-badge status-{{ comment['status'] }}">{{ comment['status'] }}</span></td>
+            <td>
+              {% if comment['is_visible'] %}
+                <span class="visible-yes">Visible</span>
+              {% else %}
+                <span class="visible-no">Hidden by status or ancestor chain</span>
+              {% endif %}
+            </td>
+            <td class="row-actions">
+              {% if comment['status'] == 'pending' %}
+                <form method="post" action="{{ url_for('comments.approve_comment', comment_id=comment['id']) }}">
+                  <button type="submit">Approve</button>
+                </form>
+                <form method="post" action="{{ url_for('comments.reject_comment', comment_id=comment['id']) }}">
+                  <button type="submit" class="danger">Reject</button>
+                </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('comments.delete_comment_route', comment_id=comment['id']) }}">
+                <button type="submit" class="danger" onclick="return confirm('Delete this comment?');">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty-comments">There are no comments to moderate.</p>
+  {% endif %}
+{% endblock %}

@@ -12,14 +12,20 @@
     <article class="post">
       <header>
         <div>
-          <h1>{{ post['title'] }}</h1>
+          <h1><a href="{{ url_for('blog.detail', id=post['id']) }}">{{ post['title'] }}</a></h1>
           <div class="about">by {{ post['username'] }} on {{ post['created'].strftime('%Y-%m-%d') }}</div>
         </div>
-        {% if g.user['id'] == post['author_id'] %}
-          <a class="action" href="{{ url_for('blog.update', id=post['id']) }}">Edit</a>
-        {% endif %}
+        <div class="post-actions">
+          <a class="action" href="{{ url_for('blog.detail', id=post['id']) }}">
+            {{ post['comment_count'] }} comments
+          </a>
+          {% if g.user and g.user['id'] == post['author_id'] %}
+            <a class="action" href="{{ url_for('comments.moderation_queue', post_id=post['id']) }}">Moderate</a>
+            <a class="action" href="{{ url_for('blog.update', id=post['id']) }}">Edit</a>
+          {% endif %}
       </header>
       <p class="body">{{ post['body'] }}</p>
+      <a class="comments-link" href="{{ url_for('blog.detail', id=post['id']) }}#comments">Read and comment</a>
     </article>
     {% if not loop.last %}
       <hr>

@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}{{ post['title'] }}{% endblock %}</h1>
+  <div class="about">
+    by {{ post['username'] }} on {{ post['created'].strftime('%Y-%m-%d') }}
+    · {{ post['comment_count'] }} visible comment{{ '' if post['comment_count'] == 1 else 's' }}
+  </div>
+  {% if g.user and g.user['id'] == post['author_id'] %}
+    <a class="action" href="{{ url_for('comments.moderation_queue', post_id=post['id']) }}">Moderate comments</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  <article class="post">
+    <p class="body">{{ post['body'] }}</p>
+  </article>
+
+  <section class="comments" id="comments">
+    <h2>Comments</h2>
+
+    {% if g.user %}
+      <form class="comment-form" method="post" action="{{ url_for('comments.create_comment_route', post_id=post['id']) }}">
+        <label for="comment-body">Add a comment</label>
+        <textarea name="body" id="comment-body" required></textarea>
+        <input type="submit" value="Submit comment">
+        <p class="form-hint">New comments are pending until the article author approves them.</p>
+      </form>
+    {% else %}
+      <p><a href="{{ url_for('auth.login') }}">Log in</a> to join the discussion.</p>
+    {% endif %}
+
+    {% if comments %}
+      {% macro render_comment_tree(nodes, depth=0) %}
+        {% for comment in nodes %}
+          <article class="comment depth-{{ depth }}" id="comment-{{ comment['id'] }}">
+            <header class="comment-header">
+              <strong>{{ comment['author_username'] }}</strong>
+              <time datetime="{{ comment['created'].isoformat() }}">{{ comment['created'].strftime('%Y-%m-%d %H:%M') }}</time>
+            </header>
+            <p class="comment-body">{{ comment['body'] }}</p>
+            <div class="comment-actions">
+              {% if g.user %}
+                <details class="reply-details">
+                  <summary>Reply</summary>
+                  <form method="post" action="{{ url_for('comments.create_comment_route', post_id=post['id']) }}">
+                    <input type="hidden" name="parent_id" value="{{ comment['id'] }}">
+                    <label for="reply-body-{{ comment['id'] }}">Reply to {{ comment['author_username'] }}</label>
+                    <textarea name="body" id="reply-body-{{ comment['id'] }}" rows="2" required></textarea>
+                    <input type="submit" value="Submit reply">
+                  </form>
+                </details>
+                {% if g.user['id'] == comment['author_id'] or g.user['id'] == post['author_id'] %}
+                  <form class="inline-form" method="post" action="{{ url_for('comments.delete_comment_route', comment_id=comment['id']) }}">
+                    <input class="danger" type="submit" value="Delete" onclick="return confirm('Delete this comment? Replies under a hidden ancestor will also stay hidden.');">
+                  </form>
+                {% endif %}
+              {% endif %}
+            </div>
+            {{ render_comment_tree(comment['children'], depth + 1) }}
+          </article>
+        {% endfor %}
+      {% endmacro %}
+      {{ render_comment_tree(comments) }}
+    {% else %}
+      <p class="empty-comments">No approved comments are visible yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}
