@@ -35,9 +35,14 @@ def create_app(test_config=None):
     # apply the blueprints to the app
     from . import auth
     from . import blog
+    from . import merch
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(blog.bp)
+    app.register_blueprint(merch.bp)
+
+    # release expired holds and repair counters after a restart
+    merch.init_app(app)
 
     # make url_for('index') == url_for('blog.index')
     # in another app, you might define a separate main index here with

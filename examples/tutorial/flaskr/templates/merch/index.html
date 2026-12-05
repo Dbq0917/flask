@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+
+{% block header %}
+  <h1>{% block title %}Merch{% endblock %}</h1>
+{% endblock %}
+
+{% block content %}
+  <div id="merch-events"></div>
+  {% for item in items %}
+    <article class="merch">
+      <h2>{{ item['name'] }}</h2>
+      <p>Available: {{ item['available'] }} of {{ item['stock'] }}</p>
+      {% if g.user and item['available'] > 0 %}
+        <form action="{{ url_for('merch.reserve_view', merch_id=item['id']) }}" method="post">
+          <input type="submit" value="Reserve">
+        </form>
+      {% endif %}
+    </article>
+    {% if not loop.last %}<hr>{% endif %}
+  {% endfor %}
+  <script>
+    // poll for reservation state changes and show them on the page
+    let since = 0;
+    const eventsUrl = {{ url_for('merch.events') | tojson }};
+
+    async function pollEvents() {
+      const response = await fetch(`${eventsUrl}?since=${since}`);
+      const events = await response.json();
+
+      for (const event of events) {
+        since = Math.max(since, event.id);
+        const note = document.createElement("div");
+        note.className = "flash";
+        note.textContent = `Merch #${event.merch_id}: reservation ${event.type}`;
+        document.getElementById("merch-events").append(note);
+      }
+    }
+
+    setInterval(pollEvents, 2000);
+  </script>
+{% endblock %}
